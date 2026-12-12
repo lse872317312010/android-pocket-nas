@@ -182,6 +182,47 @@ def single_copy_download(source_root, destination, capacity):
     fetch("2" * 32, payload, True)
     print(f"PASS: verified download of {len(payload)} bytes with {available} free after ENOSPC")
 
+    # The original now fits on this volume, a second copy cannot.
+    stats = os.statvfs(destination)
+    remaining = stats.f_bavail * stats.f_frsize
+    verify(remaining < len(payload), "Expected less than a full copy free")
+    before = set(destination.iterdir())
+    check = subprocess.run(
+        [sys.executable, CLI.with_name("drive_verify.py"), target.resolve(), view.resolve(),
+         "2" * 32, "--timeout", "25"], cwd=destination, env=dict(os.environ, TMPDIR=str(destination)),
+        capture_output=True, text=True, timeout=35)
+    verify(check.returncode == 0, check.stderr)
+    record = json.loads(check.stdout)
+    verify(record["contents_verified"] is True and record["size_bytes"] == len(payload)
+           and record["sha256"] == hashlib.sha256(payload).hexdigest(), "Incorrect byte check")
+    verify(before == set(destination.iterdir()) and target.read_bytes() == payload,
+           "Readback changed the original or its directory")
+    print(f"PASS: verified {len(payload)} bytes with {remaining} free and original retained")
+
+    # A caller can rename a different file over the original while the remote
+    # read is in progress. Even identical replacement bytes are a new inode.
+    from unittest.mock import patch
+    import drive_verify
+
+    check_bytes = drive_verify.DriveReader.verify_file
+
+    def swap_after_read(reader, name, size, expected):
+        check_bytes(reader, name, size, expected)
+        replacement = source_root / "new-source"
+        replacement.write_bytes(payload)
+        replacement.replace(source)
+
+    source = source_root / target.name
+    source.write_bytes(payload)
+    with patch.object(drive_verify.DriveReader, "verify_file", swap_after_read):
+        try:
+            drive_verify.verify(source, str(view), "2" * 32)
+        except ValueError as error:
+            verify("Local source changed" in str(error), str(error))
+        else:
+            raise AssertionError("Replaced original was accepted")
+    print("PASS: replacement of local original during remote verification rejected")
+
 
 def simulate_full(source_root, volume):
     # Do not fill a shared filesystem. The caller supplies a dedicated, small mount.

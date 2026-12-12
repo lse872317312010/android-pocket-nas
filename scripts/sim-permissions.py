@@ -54,6 +54,20 @@ def serve(stack, share, host_key, client_key, config, *, readonly):
     raise TimeoutError("SFTP export did not become ready")
 
 
+def readback(source, config, attempt, *, name=None):
+    result = subprocess.run([sys.executable, SCRIPTS / "drive_verify.py", source, "view:", attempt,
+                             "--config", config, "--timeout", "25"],
+                            capture_output=True, text=True, timeout=35)
+    if name is None:
+        assert result.returncode == 1 and not result.stdout and "Traceback" not in result.stderr, result
+        return result.stderr
+    assert result.returncode == 0, result
+    assert json.loads(result.stdout) == {
+        "attempt": attempt, "name": name, "size_bytes": source.stat().st_size,
+        "sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "contents_verified": True,
+    }
+
+
 def check_listing(root, config, receipt, source):
     def page(*args, success=True, view="view:"):
         result = subprocess.run([sys.executable, SCRIPTS / "drive_list.py", view,
@@ -111,6 +125,15 @@ def check_listing(root, config, receipt, source):
     assert final["next_after"] is None and not final["skipped"]
     assert final["files"] == [{"attempt": last, "name": extra["name"], "size_bytes": 8,
                                "expected_sha256": extra["sha256"]}]
+    original = source.with_name("相册.zip")
+    original.write_bytes(b"selected")
+    readback(original, config, last, name=published.name)
+    renamed = original.with_name("renamed.zip")
+    renamed.write_bytes(b"selected")
+    assert "filename" in readback(renamed, config, last)
+    original.write_bytes(b"modified")
+    assert "digest" in readback(original, config, last)
+    assert "private-rejection" not in readback(source, config, first)
     assert published.read_bytes() == b"selected" and orphan.read_bytes() == b"no receipt"
     for name, raw in records.items():
         path = receipt.parent / name
@@ -153,6 +176,8 @@ def check_downloads(temp, config, root, receipt, source):
         return result
 
     selected = check_listing(root, read_config, receipt, source)
+    readback(source, read_config, selected, name=source.name)
+    assert set(destination.iterdir()) == {target}
     assert fetch(selected).stdout.strip() == str(numbered)
     assert target.read_bytes() == old and numbered.read_bytes() == expected
     inode = numbered.stat().st_ino
@@ -162,10 +187,16 @@ def check_downloads(temp, config, root, receipt, source):
     # Simulate a damaged home copy of the same length. Even explicit replacement
     # must leave existing downloads alone if the advertised digest no longer fits.
     published.write_bytes(b"!" * len(expected))
+    os.utime(published, ns=(stamp, stamp))
+    assert "SHA-256" in readback(source, read_config, selected)
+    assert published.read_bytes() == b"!" * len(expected) and source.read_bytes() == expected
     rejected = fetch(receipt.stem, "--replace", success=False)
     assert "SHA-256 mismatch" in rejected.stderr, rejected
     assert target.read_bytes() == old and numbered.read_bytes() == expected
+    published.write_bytes(expected[:-1])
+    assert "length" in readback(source, read_config, selected)
     published.write_bytes(expected)
+    print("PASS: read-only origin/receipt/SFTP byte check, numbered UTF-8, corruption and truncation")
 
     bad_id = "0" * 32
     bad_receipt = root / "receipts" / (bad_id + ".json")
@@ -182,13 +213,14 @@ def check_downloads(temp, config, root, receipt, source):
 
     valid = lookup(receipt.stem)
     assert valid.returncode == 0 and valid.stdout.strip() == source.name
-    # The trailing name and digest are correct in every example. Neither
-    # client may treat this as a valid, unambiguous success record.
+    # The trailing name and digest are correct in every example. All three
+    # clients must reject these ambiguous records.
     good = receipt.read_bytes()
     for raw in (b'{"name":"other.bin",' + good[1:],
                 b'{"extra":true,' + good[1:],
                 good.decode("utf-8").encode("utf-16")):
         bad_receipt.write_bytes(raw)
+        readback(source, read_config, bad_id)
         checked = lookup(bad_id)
         assert checked.returncode == 1 and not checked.stdout, "ambiguous receipt confirmed an upload"
         assert "Traceback" not in checked.stderr
@@ -197,7 +229,7 @@ def check_downloads(temp, config, root, receipt, source):
         assert bad_receipt.read_bytes() == raw
         assert target.read_bytes() == old and numbered.read_bytes() == expected
     assert receipt.read_bytes() == good
-    print("PASS: both read-only clients rejected duplicate keys, extra keys and UTF-16")
+    print("PASS: all three read-only clients rejected duplicate keys, extra keys and UTF-16")
     bad_receipt.unlink()
     assert "attempt ID" in fetch("../escape", success=False).stderr
     assert target.read_bytes() == old and numbered.read_bytes() == expected
@@ -214,6 +246,9 @@ def check_downloads(temp, config, root, receipt, source):
     empty.write_bytes(b"")
     bad_receipt.write_text(json.dumps({"name": empty.name, "sha256": hashlib.sha256(b"").hexdigest()}))
     try:
+        local_empty = temp / empty.name
+        local_empty.write_bytes(b"")
+        readback(local_empty, read_config, bad_id, name=empty.name)
         assert fetch(bad_id).stdout.strip() == str(destination / empty.name)
         assert (destination / empty.name).read_bytes() == b""
         assert empty.read_bytes() == b""

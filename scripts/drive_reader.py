@@ -77,3 +77,15 @@ class DriveReader:
         # One extra byte exposes growth, including an empty file becoming nonempty.
         # Hand the private file descriptor to rclone without buffering the payload.
         self._run("cat", "--head", str(size + 1), "--", f"{self.base}files/{name}", stdout=output)
+
+    def verify_file(self, name, size, expected):
+        # Hash freshly downloaded bytes. Require the exact single-file output,
+        # including both spaces and the unmodified basename.
+        if self.stat("files", name) != size:
+            raise ValueError("Published length does not match source")
+        raw = self._run("hashsum", "SHA-256", "--download", "--max-depth", "1",
+                        "--", f"{self.base}files/{name}")
+        if raw != f"{expected}  {name}\n".encode("utf-8"):
+            raise ValueError("Published SHA-256 or filename does not match source")
+        if self.stat("files", name) != size:
+            raise ValueError("Published length changed during verification")

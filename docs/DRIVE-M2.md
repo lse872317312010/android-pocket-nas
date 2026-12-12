@@ -77,15 +77,30 @@ To find a lost upload ID, use the [read-only view](SFTP-EXPORTS.md) configured f
 python3 scripts/drive_list.py view: --config ./reader.conf --limit 25
 ```
 
-- 从 `files` 中选择实际名称和 `attempt`，按下节取回。每个成功编号单独一行，同一文件可对应多次上传。大小来自当前目录，`expected_sha256` 来自发布回执。清单不下载文件内容，`contents_verified` 始终为 `false`。本地清理前仍需下载并核对。
+- 从 `files` 中选择实际名称和 `attempt`，按后文取回。每个成功编号单独一行，同一文件可对应多次上传。大小来自当前目录，`expected_sha256` 来自发布回执。清单不下载文件内容，`contents_verified` 始终为 `false`。本地清理前仍需只读复核或下载并核对。
 - 用非空的 `next_after` 作为下一次的 `--after`。编号按字典顺序排列，与上传时间无关。即使这一页全是跳过项，也要检查游标。扫描期间如发生新上传，请从第一页重新列出。
 - `skipped` 分列家庭端拒绝、无效回执和当前缺件。不会输出拒绝原文。没有回执的文件、临时项和目录不在清单内。远端操作失败或超时会返回非零状态，无半页输出。
 - 每次通过 [rclone lsjson](https://rclone.org/commands/rclone_lsjson/) 读取顶层目录信息，再用 [rclone cat](https://rclone.org/commands/rclone_cat/) 读取选中的回执。`--limit` 限制每次检查的编号数（默认 25，范围 1 到 100），顶层目录本身仍需完整列出。远端操作共用 60 秒的默认时限，可用 `--timeout` 修改。清单含个人文件名，请勿直接公开。
 
-- Choose a published name and its `attempt` in `files`, then follow the download instructions below. Several attempts can point to the same file. The current size comes from the directory and `expected_sha256` from the receipt. No payload is fetched. `contents_verified` stays `false`. Download and verify before local cleanup.
+- Choose a published name and its `attempt` in `files`, then follow the download instructions below. Several attempts can point to the same file. The current size comes from the directory and `expected_sha256` from the receipt. No payload is fetched. `contents_verified` stays `false`. Verify by full readback or download before local cleanup.
 - Pass a non-null `next_after` to `--after`, even when the page contains only skipped attempts. IDs sort lexically, independent of upload time. Start over to discover new uploads made during a scan.
 - `skipped` distinguishes rejected uploads, invalid receipts and missing files. Private rejection details, files without receipts, temporary names and directories are omitted. A remote error or timeout exits nonzero without returning a partial page.
 - Each call lists top-level metadata with [rclone lsjson](https://rclone.org/commands/rclone_lsjson/) and reads selected receipts with [rclone cat](https://rclone.org/commands/rclone_cat/). `--limit` bounds the number of attempts checked (default 25, range 1 to 100). Directory metadata is still listed in full. The default total remote timeout is 60 seconds, adjustable with `--timeout`. Keep filenames in the output private.
+
+## 原件仍在时只读复核 / Check an existing original without saving a second copy
+
+保留原名和原件，选择首次上传的编号。在可信网络上使用只读配置，核对路径、编号和可用流量。以下命令会传回整个文件的字节，不会把第二份完整文件存到本机。
+
+Keep the original file and basename. Use the original upload ID and a trusted read-only profile. Check the paths and available data allowance. This transfers the **entire** file without saving a second copy on the client.
+
+```sh
+python3 scripts/drive_verify.py "$source" view: "$id" --config "$cfg" --timeout 300
+```
+
+- 先核对本机 SHA-256 与上传回执，沿用原来的重名规则。再用 [rclone hashsum --download](https://rclone.org/commands/rclone_hashsum/) 读取家庭端当前文件，在客户端计算 SHA-256。核对前后长度、实际文件名，以及本机文件身份和修改记录。默认 300 秒用于远端操作。
+- 仅成功时输出含 `contents_verified: true` 的 JSON。可检测到的换件、内容不符、断线、超时或工具不兼容均返回非零状态。此命令不会清理文件，也不授予删除许可。核对只能说明本次读到的内容，无法保证后续可用性或代替独立备份。若需离线使用，按下节取回。
+- The client matches the local SHA-256 and original name to the receipt using the upload collision rules. It reads the current home file with [rclone hashsum --download](https://rclone.org/commands/rclone_hashsum/) and computes its SHA-256 on the client. It checks the published size before and after, the exact name, and the local file identity and timestamps. The default 300 seconds cover remote operations.
+- Only a successful readback prints JSON with `contents_verified: true`. Detected replacements, mismatches, disconnects, timeouts and unsupported output fail with a nonzero status. This command never cleans up or authorizes deletion. It verifies the bytes read during this check. Keep independent backups. Follow the next section to retrieve an offline copy.
 
 ## 凭回执取回一个文件 / Retrieve one file by receipt
 
