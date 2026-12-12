@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 
-from drive_names import copy_number
+from drive_names import copy_number, validate_upload_name
 
 
 def remaining(deadline):
@@ -31,8 +31,8 @@ def upload(source, remote_root, config, timeout, check_attempt=None):
     if check_attempt is not None and not re.fullmatch(r"[0-9a-f]{32}", check_attempt):
         raise ValueError("Expected a 32-character lowercase hex upload attempt ID")
     name = source.name
-    if "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
-        raise ValueError("Choose a filename without control characters or backslashes")
+    if check_attempt is None:
+        validate_upload_name(name)
     source = source.absolute()
     deadline = time.monotonic() + timeout
     digest = hashlib.sha256()
@@ -98,6 +98,9 @@ def upload(source, remote_root, config, timeout, check_attempt=None):
             chosen = answer.get("name")
             if answer.get("sha256") != expected or not isinstance(chosen, str):
                 raise ValueError("Receipt digest or filename does not match upload")
+            # A lookup can still read an older rejection for an invalid name.
+            # A success response must obey the worker's filename rules.
+            validate_upload_name(chosen)
             if chosen != name and copy_number(source, chosen) is None:
                 raise ValueError("Unexpected destination filename in receipt")
             return chosen

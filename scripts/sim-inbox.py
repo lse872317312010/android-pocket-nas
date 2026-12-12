@@ -5,6 +5,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
+
+from drive_upload import upload
 
 WORKER = Path(__file__).with_name("drive_inbox.py")
 
@@ -13,8 +16,53 @@ def scan(root):
     return subprocess.run([sys.executable, WORKER, root, "--once"], check=False)
 
 
+def check_unpublishable_names(root):
+    data = b"synthetic upload"
+    digest = hashlib.sha256(data).hexdigest()
+    # The second name is representable as POSIX bytes but not in a UTF-8 receipt.
+    for i, (name, reason) in enumerate([
+        (".drive-commit-reserved", "invalid destination filename"),
+        ("bad-\udcff.bin", "destination filename must be valid UTF-8"),
+    ]):
+        source = root / name
+        source.write_bytes(data)
+        with patch("drive_upload.subprocess.run") as transfer:
+            try:
+                upload(source, "home:drive", None, 10)
+            except ValueError as error:
+                assert str(error) == reason
+            else:
+                raise AssertionError("unpublishable name passed upload preflight")
+            transfer.assert_not_called()
+        assert source.read_bytes() == data
+
+        # A different client can bypass preflight. Reject before linking any file.
+        job = root / "incoming" / f"{i:032x}"
+        job.mkdir()
+        (job / "payload").write_bytes(data)
+        (job / "request.json").write_text(json.dumps({"name": name, "sha256": digest}))
+        assert scan(root).returncode == 1
+        receipt = root / "receipts" / (job.name + ".json")
+        assert json.loads(receipt.read_bytes()) == {"error": reason}
+        assert not job.exists() and not any((root / "files").iterdir())
+        assert scan(root).returncode == 0
+
+        reply = subprocess.CompletedProcess([], 0, stdout=receipt.read_bytes())
+        with patch("drive_upload.subprocess.run", return_value=reply) as lookup:
+            try:
+                upload(source, "home:drive", None, 10, check_attempt=job.name)
+            except RuntimeError as error:
+                assert reason in str(error)
+            else:
+                raise AssertionError("a rejection receipt was accepted")
+            lookup.assert_called_once()
+            assert "cat" in lookup.call_args.args[0]
+    print("PASS: invalid names rejected before transfer and before publication")
+
+
 def simulate(root):
     assert scan(root).returncode == 0
+    check_unpublishable_names(root)
     name = "game.zip"
     data = b"new contents"
     digest = hashlib.sha256(data).hexdigest()
