@@ -60,9 +60,41 @@ def check_unpublishable_names(root):
     print("PASS: invalid names rejected before transfer and before publication")
 
 
+def check_ambiguous_requests(root):
+    data = b"synthetic duplicate keys"
+    digest = hashlib.sha256(data).hexdigest()
+    record = json.dumps({"name": "chosen.bin", "sha256": digest})
+    # After unescaping, both keys are "name". Last-key-wins would publish.
+    raw = (r'{"na\u006de":"other.bin",' + record[1:]).encode()
+    job = root / "incoming" / ("c" * 32)
+    job.mkdir()
+    (job / "payload").write_bytes(data)
+    (job / "request.json").write_bytes(raw)
+    assert scan(root).returncode == 1, "worker accepted conflicting destination names"
+    receipt = root / "receipts" / (job.name + ".json")
+    assert "duplicate" in json.loads(receipt.read_bytes())["error"]
+    assert not job.exists() and not any((root / "files").iterdir())
+
+    # A malformed pre-existing receipt cannot authorize staging cleanup.
+    job = root / "incoming" / ("d" * 32)
+    job.mkdir()
+    (job / "payload").write_bytes(data)
+    (job / "request.json").write_text(record)
+    receipt = root / "receipts" / (job.name + ".json")
+    receipt.write_bytes(raw)
+    assert scan(root).returncode == 1
+    assert receipt.read_bytes() == raw and (job / "payload").read_bytes() == data
+    assert (job / "request.json").read_text() == record
+    assert not any((root / "files").iterdir())
+    print("PASS: ambiguous requests cannot publish or confirm cleanup")
+
+
 def simulate(root):
     assert scan(root).returncode == 0
     check_unpublishable_names(root)
+    with tempfile.TemporaryDirectory() as isolated:
+        assert scan(Path(isolated)).returncode == 0
+        check_ambiguous_requests(Path(isolated))
     name = "game.zip"
     data = b"new contents"
     digest = hashlib.sha256(data).hexdigest()

@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from drive_commit import publish
-from drive_inbox import validate_record
+from drive_names import decode_record, validate_record
 
 
 def download(remote_root, attempt, destination, *, config=None, timeout=300, replace=False):
@@ -57,7 +57,7 @@ def download(remote_root, attempt, destination, *, config=None, timeout=300, rep
     raw = remote("cat", "--head", "8193", "--", f"{base}receipts/{receipt}")
     if len(raw) != size:
         raise ValueError("Receipt length changed during download")
-    name, expected = validate_record(json.loads(raw.decode("utf-8")))
+    name, expected = validate_record(decode_record(raw))
     size = file_size("files", name)
     # Always transfer to a fresh path. An old copy may have the same size and
     # mtime as the desired bytes. Only publish() may select the final name.

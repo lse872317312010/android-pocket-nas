@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 
-from drive_names import copy_number, validate_upload_name
+from drive_names import copy_number, decode_record, validate_record, validate_upload_name
 
 
 def remaining(deadline):
@@ -90,17 +90,14 @@ def upload(source, remote_root, config, timeout, check_attempt=None):
         if raw is not None:
             if len(raw) > 8192:
                 raise ValueError("Oversized receipt")
-            answer = json.loads(raw)
-            if not isinstance(answer, dict):
-                raise ValueError("Malformed receipt")
-            if "error" in answer:
+            answer = decode_record(raw)
+            # Preserve explicit rejections, including older invalid-name attempts.
+            if (isinstance(answer, dict) and set(answer) == {"error"} and
+                    isinstance(answer["error"], str)):
                 raise RuntimeError(f"Publisher rejected upload: {answer['error']!r}")
-            chosen = answer.get("name")
-            if answer.get("sha256") != expected or not isinstance(chosen, str):
-                raise ValueError("Receipt digest or filename does not match upload")
-            # A lookup can still read an older rejection for an invalid name.
-            # A success response must obey the worker's filename rules.
-            validate_upload_name(chosen)
+            chosen, confirmed = validate_record(answer)
+            if confirmed != expected:
+                raise ValueError("Receipt digest does not match upload")
             if chosen != name and copy_number(source, chosen) is None:
                 raise ValueError("Unexpected destination filename in receipt")
             return chosen

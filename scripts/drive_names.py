@@ -1,6 +1,7 @@
-"""Numbered destination names shared by publication and receipt validation."""
+"""Portable filename, request and receipt checks for the drive clients and worker."""
 
 import hashlib
+import json
 import os
 import re
 
@@ -19,6 +20,33 @@ def validate_upload_name(name):
         raise ValueError("destination filename must be valid UTF-8") from None
     if len(encoded) > 255 or len(os.fsencode(name)) > 255:
         raise ValueError("destination filename too long")
+
+
+def decode_record(raw):
+    """Decode UTF-8 without silently taking the last of two conflicting fields."""
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError("duplicate field in drive record")
+            fields[key] = value
+        return fields
+
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    except RecursionError:
+        raise ValueError("drive record nested too deeply") from None
+
+
+def validate_record(record):
+    if not isinstance(record, dict) or set(record) != {"name", "sha256"}:
+        raise ValueError("record must contain exactly name and sha256")
+    name = record["name"]
+    validate_upload_name(name)
+    digest = record["sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        raise ValueError("invalid SHA-256")
+    return name, digest.lower()
 
 
 def numbered_name(requested, number):
