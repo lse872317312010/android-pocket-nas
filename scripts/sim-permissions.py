@@ -2,6 +2,7 @@
 
 import configparser
 from contextlib import ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,74 @@ def serve(stack, share, host_key, client_key, config, *, readonly):
     raise TimeoutError("SFTP export did not become ready")
 
 
+def check_listing(root, config, receipt, source):
+    def page(*args, success=True, view="view:"):
+        result = subprocess.run([sys.executable, SCRIPTS / "drive_list.py", view,
+                                 "--config", config, "--timeout", "25", *args],
+                                capture_output=True, text=True, timeout=35)
+        assert result.returncode == (0 if success else 1), result
+        if not success:
+            assert not result.stdout and "Traceback" not in result.stderr, result
+            return
+        assert "private-rejection" not in result.stdout + result.stderr
+        return json.loads(result.stdout)
+
+    existing = {"attempt": receipt.stem, "name": source.name, "size_bytes": source.stat().st_size,
+                "expected_sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+    single = page()
+    assert single == {"files": [existing], "skipped": [], "contents_verified": False,
+                      "next_after": None}, single
+    assert page("--after", receipt.stem)["files"] == []
+    for flags in [("--after", "../bad"), ("--limit", "0"), ("--limit", "101"),
+                  ("--timeout", "nan"), ("--timeout", "0")]:
+        page(*flags, success=False)
+
+    page(view="view:missing-directory", success=False)
+
+    # These belong to the synthetic home fixture. The reader has no write endpoint.
+    published = root / "files" / "相册 (2).zip"
+    published.write_bytes(b"selected")
+    orphan = root / "files" / "unconfirmed"
+    orphan.write_bytes(b"no receipt")
+    extra = {"name": published.name, "sha256": hashlib.sha256(b"selected").hexdigest()}
+    first, missing, invalid, oversized = [f"{i:032x}" for i in range(4)]
+    last = "f" * 32
+    assert oversized < receipt.stem < last
+    records = {
+        first + ".json": b'{"error":"private-rejection"}',
+        missing + ".json": json.dumps({**extra, "name": "missing"}).encode(),
+        invalid + ".json": b'{"name":"wrong",' + receipt.read_bytes()[1:],
+        oversized + ".json": b"x" * 8193,
+        last + ".json": json.dumps(extra, ensure_ascii=False).encode(),
+        ".receipt-temporary": b"pending",
+    }
+    for name, raw in records.items():
+        (receipt.parent / name).write_bytes(raw)
+    cursor = page("--limit", "2")
+    assert cursor == {
+        "files": [], "next_after": missing, "contents_verified": False,
+        "skipped": [{"attempt": first, "reason": "rejected"},
+                    {"attempt": missing, "reason": "missing_file"}],
+    }, cursor
+    middle = page("--after", cursor["next_after"], "--limit", "3")
+    assert middle["files"] == [existing] and middle["next_after"] == receipt.stem, middle
+    assert middle["skipped"] == [{"attempt": key, "reason": "invalid_receipt"}
+                                 for key in (invalid, oversized)]
+    final = page("--after", middle["next_after"], "--limit", "1")
+    assert final["next_after"] is None and not final["skipped"]
+    assert final["files"] == [{"attempt": last, "name": extra["name"], "size_bytes": 8,
+                               "expected_sha256": extra["sha256"]}]
+    assert published.read_bytes() == b"selected" and orphan.read_bytes() == b"no receipt"
+    for name, raw in records.items():
+        path = receipt.parent / name
+        assert path.read_bytes() == raw
+        path.unlink()
+    published.unlink()
+    orphan.unlink()
+    print("PASS: receipt discovery over read-only SFTP, cursor, UTF-8 and skipped records")
+    return middle["files"][0]["attempt"]
+
+
 def check_downloads(temp, config, root, receipt, source):
     # Use a separate client config with no write endpoint.
     entries = configparser.ConfigParser(interpolation=None)
@@ -83,7 +152,8 @@ def check_downloads(temp, config, root, receipt, source):
             assert not result.stdout
         return result
 
-    assert fetch(receipt.stem).stdout.strip() == str(numbered)
+    selected = check_listing(root, read_config, receipt, source)
+    assert fetch(selected).stdout.strip() == str(numbered)
     assert target.read_bytes() == old and numbered.read_bytes() == expected
     inode = numbered.stat().st_ino
     assert fetch(receipt.stem).stdout.strip() == str(numbered)

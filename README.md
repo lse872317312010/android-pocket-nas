@@ -2,6 +2,8 @@
 
 [主力机测试 APK 的配对、文件发送与空间查询 / Controller APK and file tools](docs/SCREEN-CONTROL.md)
 
+[只读列出并取回已发布文件 / List and retrieve published files from a read-only view](docs/DRIVE-M2.md#查找上传编号--find-an-upload-id)
+
 [双手机软件仿真 / Two-phone software simulation](docs/SIMULATION.md)
 
 ## 中文说明
