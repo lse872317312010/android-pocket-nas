@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 
-from drive_names import copy_number, decode_record, validate_record, validate_upload_name
+from drive_names import confirmed_name, decode_record, validate_upload_name
 
 
 def remaining(deadline):
@@ -95,12 +95,7 @@ def upload(source, remote_root, config, timeout, check_attempt=None):
             if (isinstance(answer, dict) and set(answer) == {"error"} and
                     isinstance(answer["error"], str)):
                 raise RuntimeError(f"Publisher rejected upload: {answer['error']!r}")
-            chosen, confirmed = validate_record(answer)
-            if confirmed != expected:
-                raise ValueError("Receipt digest does not match upload")
-            if chosen != name and copy_number(source, chosen) is None:
-                raise ValueError("Unexpected destination filename in receipt")
-            return chosen
+            return confirmed_name(answer, source, expected)
         time.sleep(min(0.5, remaining(deadline)))
 
 

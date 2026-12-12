@@ -73,3 +73,13 @@ def copy_number(requested, candidate):
         if numbered_name(requested, number) == candidate:
             return number
     return None
+
+
+def confirmed_name(record, source, expected):
+    """Match a success receipt to the original upload, including collision names."""
+    chosen, confirmed = validate_record(record)
+    if confirmed != expected:
+        raise ValueError("Receipt digest does not match upload")
+    if chosen != source.name and copy_number(source, chosen) is None:
+        raise ValueError("Unexpected destination filename in receipt")
+    return chosen
