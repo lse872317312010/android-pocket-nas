@@ -50,7 +50,12 @@ def configure(node, tree, peer_id, sync_port, peer_port, gui_port, primary):
     for old in root.findall("folder"):
         root.remove(old)
     peer = ET.SubElement(root, "device", id=peer_id)
-    ET.SubElement(peer, "address").text = f"tcp://127.0.0.1:{peer_port}"
+    # Discovery is off on both nodes. Only home dials, including when it
+    # restarts. Simultaneous cross-dials can replace the index handler while
+    # the two test folders are starting. Both directions still share this link.
+    ET.SubElement(peer, "address").text = (
+        "dynamic" if primary else f"tcp://127.0.0.1:{peer_port}"
+    )
     for name in ("hot", "camera"):
         folder_type = "sendreceive" if name == "hot" else (
             "sendonly" if primary else "receiveonly")
@@ -114,8 +119,8 @@ def simulate(base):
         return proc
 
     try:
-        home_proc = start(home)
         primary_proc = start(primary)
+        home_proc = start(home)
         photo = os.urandom(65536)
         document = os.urandom(8192)
         source = primary / "camera/sample.bin"
