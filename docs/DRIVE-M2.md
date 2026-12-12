@@ -27,6 +27,12 @@ Input and published SHA-256 values match. Identical-content retries return the s
 
 New uploads require a UTF-8 filename of at most 255 bytes. Avoid the reserved `.drive-commit-` prefix, path separators and ASCII control characters. The client checks before hashing or transferring the file. The home worker checks again before publication so it can record a rejection without publishing an unreceipted file. Existing receipt lookups remain available.
 
+### 请求和回执格式 / Request and receipt format
+
+上传请求和成功回执均为最多 8192 字节的 UTF-8 JSON 对象，只含 `name` 和 `sha256`。拒绝回执只含字符串 `error`。同一字段出现两次时，即使其中一个键用了 Unicode 转义，也拒绝处理。请勿将额外元数据放在回执里。遇到含糊的已有回执时，先保留原件、回执和暂存文件，对照家庭端实际文件核查，不能据此清理或替换。
+
+Upload requests and success receipts are UTF-8 JSON objects of at most 8192 bytes, containing only `name` and `sha256`. A rejection contains only a string `error`. Duplicate keys, including escaped equivalents, are invalid. Keep additional metadata separate. If an existing receipt is ambiguous, preserve the source, receipt and staging files while checking the home copy. Do not infer success or proceed with replacement.
+
 ## 真机阻塞和证据 / Device dependencies and evidence
 
 查看[首次真机清单](../checklists/DRIVE-M2-DEVICE.md)。需要能运行提交进程的家庭端、SFTP 服务与提交进程共同可访问的目录、以及该目录对锁/硬链接/fsync/重命名的支持。仅能通过 URI 访问的存储需要原生接口适配或改用通过探针的目录。原生文件管理器或 SAF 的兼容性、后台与机型性能分别以实测为准。使用用户数据之前先在专用目录验证。

@@ -19,7 +19,7 @@ import tempfile
 import time
 
 from drive_commit import publish
-from drive_names import copy_number, validate_upload_name
+from drive_names import copy_number, decode_record, validate_record
 
 
 @contextmanager
@@ -31,17 +31,6 @@ def directory(path):
         os.close(fd)
 
 
-def validate_record(record):
-    if not isinstance(record, dict) or set(record) != {"name", "sha256"}:
-        raise ValueError("record must contain exactly name and sha256")
-    name = record["name"]
-    validate_upload_name(name)
-    digest = record["sha256"]
-    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-        raise ValueError("invalid SHA-256")
-    return name, digest.lower()
-
-
 def read_json(path):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
@@ -50,7 +39,7 @@ def read_json(path):
         content = stream.read(8193)
     if len(content) > 8192:
         raise ValueError("record exceeds 8 KiB")
-    return json.loads(content.decode("utf-8"))
+    return decode_record(content)
 
 
 def write_receipt(path, record):
