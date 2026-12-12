@@ -1,7 +1,9 @@
 """Exercise the split SFTP exports with a single trusted writer and synthetic files."""
 
+import configparser
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -51,6 +53,70 @@ def serve(stack, share, host_key, client_key, config, *, readonly):
     raise TimeoutError("SFTP export did not become ready")
 
 
+def check_downloads(temp, config, root, receipt, source):
+    # Use a separate client config with no write endpoint.
+    entries = configparser.ConfigParser(interpolation=None)
+    entries.read(config)
+    reader = configparser.ConfigParser(interpolation=None)
+    reader["view"] = entries["view"]
+    read_config = temp / "reader.conf"
+    with read_config.open("w") as stream:
+        reader.write(stream)
+    destination = temp / "downloads"
+    destination.mkdir()
+    target = destination / source.name
+    numbered = destination / "sample (2).bin"
+    expected = source.read_bytes()
+    old = b"x" * len(expected)
+    target.write_bytes(old)
+    published = root / "files" / source.name
+    stamp = published.stat().st_mtime_ns
+    os.utime(target, ns=(stamp, stamp))
+
+    def fetch(attempt, *flags, success=True):
+        result = subprocess.run([sys.executable, SCRIPTS / "drive_download.py", "view:", attempt,
+                                 destination, "--config", read_config, "--timeout", "25", *flags],
+                                capture_output=True, text=True, timeout=35)
+        assert result.returncode == (0 if success else 1), result
+        assert not list(destination.glob(".drive-commit-*"))
+        if not success:
+            assert not result.stdout
+        return result
+
+    assert fetch(receipt.stem).stdout.strip() == str(numbered)
+    assert target.read_bytes() == old and numbered.read_bytes() == expected
+    inode = numbered.stat().st_ino
+    assert fetch(receipt.stem).stdout.strip() == str(numbered)
+    assert numbered.stat().st_ino == inode
+
+    # Simulate a damaged home copy of the same length. Even explicit replacement
+    # must leave existing downloads alone if the advertised digest no longer fits.
+    published.write_bytes(b"!" * len(expected))
+    rejected = fetch(receipt.stem, "--replace", success=False)
+    assert "SHA-256 mismatch" in rejected.stderr, rejected
+    assert target.read_bytes() == old and numbered.read_bytes() == expected
+    published.write_bytes(expected)
+
+    bad_id = "0" * 32
+    bad_receipt = root / "receipts" / (bad_id + ".json")
+    assert not bad_receipt.exists()
+    fetch(bad_id, success=False)
+    bad_receipt.write_text(json.dumps({"name": "../escape", "sha256": "0" * 64}))
+    assert "invalid destination filename" in fetch(bad_id, success=False).stderr
+    bad_receipt.write_bytes(b"x" * 8193)
+    assert "Oversized receipt" in fetch(bad_id, success=False).stderr
+    bad_receipt.unlink()
+    assert "attempt ID" in fetch("../escape", success=False).stderr
+    assert target.read_bytes() == old and numbered.read_bytes() == expected
+    assert set(destination.iterdir()) == {target, numbered}
+
+    assert fetch(receipt.stem, "--replace").stdout.strip() == str(target)
+    assert target.read_bytes() == expected and numbered.read_bytes() == expected
+    numbered.unlink()
+    assert published.read_bytes() == expected
+    print("PASS: read-only SFTP download, keep-both, retry, damaged bytes and verified replace")
+
+
 def simulate(temp):
     root = temp / "drive"
     worker = [sys.executable, SCRIPTS / "drive_inbox.py", root]
@@ -98,6 +164,9 @@ def simulate(temp):
         assert remote("cat", f"drive:files/{source.name}").stdout == source.read_bytes()
         assert remote("cat", f"drive:receipts/{receipt.name}").stdout == original
         assert set(remote("lsf", "view:").stdout.splitlines()) == {b"files/", b"receipts/"}
+
+        check_downloads(temp, config, root, receipt, source)
+        assert receipt.read_bytes() == original
 
         # Address the server directly as well, independent of the client's combine config.
         probe = temp / "probe"
