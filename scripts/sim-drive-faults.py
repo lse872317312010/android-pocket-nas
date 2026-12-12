@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -119,6 +120,69 @@ def check_long_names(root):
     print("PASS: collision digit rollover, oversized suffix and name isolation")
 
 
+def interrupted_downloads(root):
+    from drive_commit import publish_download
+
+    directory = root / "receive"
+    directory.mkdir()
+    target = directory / "keep.bin"
+    target.write_bytes(b"keep")
+    digest = hashlib.sha256(b"new").hexdigest()
+
+    def interrupt(output):
+        output.write(b"ne")
+        raise TimeoutError("synthetic transfer interruption")
+
+    cases = [(interrupt, TimeoutError, "interruption"),
+             (lambda out: out.write(b"ne"), ValueError, "length"),
+             (lambda out: out.write(b"new!"), ValueError, "length"),
+             (lambda out: out.write(b"old"), ValueError, "SHA-256")]
+    for receive, error, marker in cases:
+        try:
+            publish_download(target, digest, 3, receive, replace=True)
+        except error as exc:
+            verify(marker in str(exc), f"Unexpected download failure: {exc}")
+        else:
+            raise AssertionError("Invalid download was published")
+        verify(list(directory.iterdir()) == [target] and target.read_bytes() == b"keep",
+               "Interrupted download changed the target or leaked temporary data")
+    print("PASS: interrupted, short, growing and corrupt downloads preserve existing bytes")
+
+
+def single_copy_download(source_root, destination, capacity):
+    """Use real rclone with a local export and an isolated, capacity-limited target."""
+    view = source_root / "download-view"
+    (view / "files").mkdir(parents=True)
+    (view / "receipts").mkdir()
+    target = destination / "movie.bin"
+    original = b"retain this older copy"
+    target.write_bytes(original)
+
+    def fetch(attempt, data, success):
+        (view / "files" / target.name).write_bytes(data)
+        receipt = {"name": target.name, "sha256": hashlib.sha256(data).hexdigest()}
+        (view / "receipts" / (attempt + ".json")).write_text(json.dumps(receipt))
+        result = subprocess.run(
+            [sys.executable, CLI.with_name("drive_download.py"), view, attempt, destination,
+             "--replace", "--timeout", "25"], capture_output=True, text=True, timeout=35)
+        verify(not list(destination.glob(".drive-commit-*")), "Download leaked a temporary file")
+        if success:
+            verify(result.returncode == 0, f"One payload fits but download failed: {result.stderr}")
+            verify(result.stdout.strip() == str(target) and target.read_bytes() == data,
+                   "Downloaded path or content changed")
+        else:
+            verify(result.returncode != 0 and not result.stdout, "A full volume reported success")
+            verify(target.read_bytes() == original, "Full volume damaged the original")
+
+    fetch("1" * 32, b"!" * (capacity + 65536), False)
+    payload = bytes(range(256)) * (capacity * 3 // 4 // 256)
+    stats = os.statvfs(destination)
+    available = stats.f_bavail * stats.f_frsize
+    verify(len(payload) < available < 2 * len(payload), "Expected room for one copy, not two")
+    fetch("2" * 32, payload, True)
+    print(f"PASS: verified download of {len(payload)} bytes with {available} free after ENOSPC")
+
+
 def simulate_full(source_root, volume):
     # Do not fill a shared filesystem. The caller supplies a dedicated, small mount.
     verify(volume.is_mount() and not any(volume.iterdir()), "Expected an empty dedicated mount")
@@ -139,6 +203,7 @@ def simulate_full(source_root, volume):
         small = b"verified smaller replacement"
         stage.write_bytes(small)
         publish(stage, target, small, replace=True)
+        single_copy_download(source_root, Path(drive), stats.f_blocks * stats.f_frsize)
     print("PASS real ENOSPC on private volume, original preservation, staging cleanup and retry")
 
 
@@ -150,6 +215,7 @@ if __name__ == "__main__":
         root = Path(directory)
         simulate(root)
         check_long_names(root)
+        interrupted_downloads(root)
         if args.full_volume:
             simulate_full(root, args.full_volume.resolve())
         else:

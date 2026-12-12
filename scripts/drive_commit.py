@@ -65,13 +65,35 @@ def select_destination(destination, expected, replace):
 
 
 def publish(staged, destination, expected, replace=False):
-    expected = expected.lower()
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise ValueError("expected SHA-256 must be 64 hexadecimal characters")
     if staged.is_symlink() or not staged.is_file():
         raise ValueError("staged upload must be a regular file")
     if os.path.abspath(staged) == os.path.abspath(destination):
         raise ValueError("use separate staging and destination paths")
+
+    def fill(temp):
+        with staged.open("rb") as source:
+            return copy_digest(source, temp)
+
+    return _publish(destination, expected, replace, fill)
+
+
+def publish_download(destination, expected, size, receive, *, replace=False):
+    """Receive into one private file. Hash its actual bytes before publishing it."""
+    def fill(temp):
+        receive(temp)
+        temp.flush()
+        if os.fstat(temp.fileno()).st_size != size:
+            raise ValueError("File length changed during download")
+        temp.seek(0)
+        return copy_digest(temp)
+
+    return _publish(destination, expected, replace, fill)
+
+
+def _publish(destination, expected, replace, fill):
+    expected = expected.lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("expected SHA-256 must be 64 hexadecimal characters")
     parent = destination.parent
     temp_name = None
     try:
@@ -79,8 +101,7 @@ def publish(staged, destination, expected, replace=False):
         with tempfile.NamedTemporaryFile(dir=parent, prefix=".drive-commit-",
                                          delete=False) as temp:
             temp_name = temp.name
-            with staged.open("rb") as source:
-                actual = copy_digest(source, temp)
+            actual = fill(temp)
             if actual != expected:
                 raise ValueError(f"SHA-256 mismatch: obtained {actual}")
             temp.flush()
