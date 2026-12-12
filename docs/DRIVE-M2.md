@@ -67,6 +67,26 @@ Once the rename to `request.json` begins, home may have accepted the request eve
 
 If space is needed, quiesce all uploaders, SFTP write sessions and the home worker for this root and verify the exact attempt ID. Let the worker recover attempts with a receipt or a ready request. For a confirmed abandoned ID with neither, move only its directory to quarantine outside the inbox on the same volume. Inspect it before deleting it to release space. To undo quarantine, keep writers stopped, verify the original location is free and move the directory back. Resume services and use a fresh ID to retry the transfer.
 
+## 查找上传编号 / Find an upload ID
+
+如果换机后没有原来的编号，在[只读入口](SFTP-EXPORTS.md)上列出已发布文件。将 `view:` 和配置文件替换成自己的测试环境。无需原文件、收件箱写权限或家庭端的新服务。
+
+To find a lost upload ID, use the [read-only view](SFTP-EXPORTS.md) configured for your test drive. The original upload, a writable inbox and a new home service are unnecessary.
+
+```sh
+python3 scripts/drive_list.py view: --config ./reader.conf --limit 25
+```
+
+- 从 `files` 中选择实际名称和 `attempt`，按下节取回。每个成功编号单独一行，同一文件可对应多次上传。大小来自当前目录，`expected_sha256` 来自发布回执。清单不下载文件内容，`contents_verified` 始终为 `false`。本地清理前仍需下载并核对。
+- 用非空的 `next_after` 作为下一次的 `--after`。编号按字典顺序排列，与上传时间无关。即使这一页全是跳过项，也要检查游标。扫描期间如发生新上传，请从第一页重新列出。
+- `skipped` 分列家庭端拒绝、无效回执和当前缺件。不会输出拒绝原文。没有回执的文件、临时项和目录不在清单内。远端操作失败或超时会返回非零状态，无半页输出。
+- 每次通过 [rclone lsjson](https://rclone.org/commands/rclone_lsjson/) 读取顶层目录信息，再用 [rclone cat](https://rclone.org/commands/rclone_cat/) 读取选中的回执。`--limit` 限制每次检查的编号数（默认 25，范围 1 到 100），顶层目录本身仍需完整列出。远端操作共用 60 秒的默认时限，可用 `--timeout` 修改。清单含个人文件名，请勿直接公开。
+
+- Choose a published name and its `attempt` in `files`, then follow the download instructions below. Several attempts can point to the same file. The current size comes from the directory and `expected_sha256` from the receipt. No payload is fetched. `contents_verified` stays `false`. Download and verify before local cleanup.
+- Pass a non-null `next_after` to `--after`, even when the page contains only skipped attempts. IDs sort lexically, independent of upload time. Start over to discover new uploads made during a scan.
+- `skipped` distinguishes rejected uploads, invalid receipts and missing files. Private rejection details, files without receipts, temporary names and directories are omitted. A remote error or timeout exits nonzero without returning a partial page.
+- Each call lists top-level metadata with [rclone lsjson](https://rclone.org/commands/rclone_lsjson/) and reads selected receipts with [rclone cat](https://rclone.org/commands/rclone_cat/). `--limit` bounds the number of attempts checked (default 25, range 1 to 100). Directory metadata is still listed in full. The default total remote timeout is 60 seconds, adjustable with `--timeout`. Keep filenames in the output private.
+
 ## 凭回执取回一个文件 / Retrieve one file by receipt
 
 在已有的[只读入口](SFTP-EXPORTS.md)中，用上传时的 32 位编号选择文件。假设 `view:` 只提供 `files/` 和 `receipts/`，`downloads` 为已存在的专用本机目录。用真实的测试编号和私有配置路径替换示例值。取回时无需原上传文件或收件箱的写权限。
