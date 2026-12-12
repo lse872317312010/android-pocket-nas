@@ -30,13 +30,13 @@ class DriveReader:
             self.command += ["--config", str(config)]
         self.deadline = time.monotonic() + timeout
 
-    def _run(self, action, *args):
+    def _run(self, action, *args, stdout=subprocess.PIPE):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Drive read timed out")
         try:
-            result = subprocess.run([*self.command, action, *args], capture_output=True,
-                                    timeout=remaining, stdin=subprocess.DEVNULL)
+            result = subprocess.run([*self.command, action, *args], stdout=stdout,
+                                    stderr=subprocess.PIPE, timeout=remaining, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise TimeoutError("Drive read timed out") from None
         if result.returncode:
@@ -58,7 +58,7 @@ class DriveReader:
         return files
 
     def stat(self, folder, name):
-        # rclone cat and copyto also accept directory trees.
+        # rclone cat also accepts directory trees.
         raw = self._run("lsjson", "--stat", "--", f"{self.base}{folder}/{name}")
         return file_size(decode_record(raw), name)
 
@@ -73,5 +73,7 @@ class DriveReader:
             raise ValueError("Receipt length changed during download")
         return decode_record(raw)
 
-    def copy_file(self, name, staged):
-        self._run("copyto", "--", f"{self.base}files/{name}", str(staged))
+    def copy_file(self, name, output, size):
+        # One extra byte exposes growth, including an empty file becoming nonempty.
+        # Hand the private file descriptor to rclone without buffering the payload.
+        self._run("cat", "--head", str(size + 1), "--", f"{self.base}files/{name}", stdout=output)

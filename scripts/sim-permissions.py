@@ -205,8 +205,22 @@ def check_downloads(temp, config, root, receipt, source):
 
     assert fetch(receipt.stem, "--replace").stdout.strip() == str(target)
     assert target.read_bytes() == expected and numbered.read_bytes() == expected
+    assert target.stat().st_mode & 0o077 == 0
     numbered.unlink()
     assert published.read_bytes() == expected
+
+    empty = root / "files" / "empty.bin"
+    assert not empty.exists() and not bad_receipt.exists()
+    empty.write_bytes(b"")
+    bad_receipt.write_text(json.dumps({"name": empty.name, "sha256": hashlib.sha256(b"").hexdigest()}))
+    try:
+        assert fetch(bad_id).stdout.strip() == str(destination / empty.name)
+        assert (destination / empty.name).read_bytes() == b""
+        assert empty.read_bytes() == b""
+    finally:
+        bad_receipt.unlink()
+        empty.unlink()
+    print("PASS: zero-byte file via read-only SFTP")
     print("PASS: read-only SFTP download, keep-both, retry, damaged bytes and verified replace")
 
 

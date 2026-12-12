@@ -4,9 +4,8 @@
 import argparse
 from pathlib import Path
 import sys
-import tempfile
 
-from drive_commit import publish
+from drive_commit import publish_download
 from drive_names import validate_record
 from drive_reader import DriveReader, validate_attempt
 
@@ -19,14 +18,11 @@ def download(remote_root, attempt, destination, *, config=None, timeout=300, rep
     destination = destination.resolve(strict=True)
     name, expected = validate_record(reader.receipt(attempt))
     size = reader.stat("files", name)
-    # Always transfer to a fresh path. An old copy may have the same size and
-    # mtime as the desired bytes. Only publish() may select the final name.
-    with tempfile.TemporaryDirectory(dir=destination, prefix=".drive-commit-") as work:
-        staged = Path(work) / "payload"
-        reader.copy_file(name, staged)
-        if staged.stat().st_size != size:
-            raise ValueError("File length changed during download")
-        return publish(staged, destination / name, expected, replace=replace)
+
+    def receive(output):
+        reader.copy_file(name, output, size)
+
+    return publish_download(destination / name, expected, size, receive, replace=replace)
 
 
 def main():

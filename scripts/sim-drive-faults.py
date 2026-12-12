@@ -120,6 +120,35 @@ def check_long_names(root):
     print("PASS: collision digit rollover, oversized suffix and name isolation")
 
 
+def interrupted_downloads(root):
+    from drive_commit import publish_download
+
+    directory = root / "receive"
+    directory.mkdir()
+    target = directory / "keep.bin"
+    target.write_bytes(b"keep")
+    digest = hashlib.sha256(b"new").hexdigest()
+
+    def interrupt(output):
+        output.write(b"ne")
+        raise TimeoutError("synthetic transfer interruption")
+
+    cases = [(interrupt, TimeoutError, "interruption"),
+             (lambda out: out.write(b"ne"), ValueError, "length"),
+             (lambda out: out.write(b"new!"), ValueError, "length"),
+             (lambda out: out.write(b"old"), ValueError, "SHA-256")]
+    for receive, error, marker in cases:
+        try:
+            publish_download(target, digest, 3, receive, replace=True)
+        except error as exc:
+            verify(marker in str(exc), f"Unexpected download failure: {exc}")
+        else:
+            raise AssertionError("Invalid download was published")
+        verify(list(directory.iterdir()) == [target] and target.read_bytes() == b"keep",
+               "Interrupted download changed the target or leaked temporary data")
+    print("PASS: interrupted, short, growing and corrupt downloads preserve existing bytes")
+
+
 def single_copy_download(source_root, destination, capacity):
     """Use real rclone with a local export and an isolated, capacity-limited target."""
     view = source_root / "download-view"
@@ -186,6 +215,7 @@ if __name__ == "__main__":
         root = Path(directory)
         simulate(root)
         check_long_names(root)
+        interrupted_downloads(root)
         if args.full_volume:
             simulate_full(root, args.full_volume.resolve())
         else:
