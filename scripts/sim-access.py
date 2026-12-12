@@ -200,6 +200,16 @@ def check_receipts(server, client, config, rclone):
             if rclone("cat", f"home:{published}/{expected}") != data:
                 raise RuntimeError("receipt does not match downloaded bytes")
         attempt = re.search(r"^Upload attempt: ([0-9a-f]{32})$", result.stderr, re.MULTILINE)[1]
+        downloads = client / "selected"
+        downloads.mkdir()
+        fetched = subprocess.run([sys.executable, scripts / "drive_download.py", f"home:{root}",
+                                  attempt, downloads, "--config", config, "--timeout", "20"],
+                                 capture_output=True, text=True, timeout=35, check=True)
+        if (fetched.stdout.strip() != str(downloads / expected) or
+                list(downloads.iterdir()) != [downloads / expected] or
+                (downloads / expected).read_bytes() != data):
+            raise RuntimeError("download did not retrieve only the selected numbered copy")
+        print("PASS: selected UTF-8 numbered file downloaded by receipt via OpenSSH")
         receipts = set((root / "receipts").iterdir())
         check = [sys.executable, scripts / "drive_upload.py", source, f"home:{root}",
                  "--config", config, "--timeout", "10", "--check-attempt", attempt]

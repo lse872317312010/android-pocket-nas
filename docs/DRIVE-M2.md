@@ -60,3 +60,22 @@ Once the rename to `request.json` begins, home may have accepted the request eve
 **旧暂存目录的人工恢复 / Manual recovery of older staging.** 如确需回收空间，先停止该测试根的所有上传端、SFTP 写入会话及家庭端 worker，并核对准确的上传编号。已有回执或 `request.json` 的任务交给 worker 恢复。对确认已放弃且两者均不存在的编号，可先将该单个目录移到同卷、收件箱之外的隔离目录。检查后再删除以释放空间。撤销隔离时保持写入停止，将目录移回原编号位置，确认该位置空闲后再操作。恢复服务后用新编号重试上传。
 
 If space is needed, quiesce all uploaders, SFTP write sessions and the home worker for this root and verify the exact attempt ID. Let the worker recover attempts with a receipt or a ready request. For a confirmed abandoned ID with neither, move only its directory to quarantine outside the inbox on the same volume. Inspect it before deleting it to release space. To undo quarantine, keep writers stopped, verify the original location is free and move the directory back. Resume services and use a fresh ID to retry the transfer.
+
+## 凭回执取回一个文件 / Retrieve one file by receipt
+
+在已有的[只读入口](SFTP-EXPORTS.md)中，用上传时的 32 位编号选择文件。假设 `view:` 只提供 `files/` 和 `receipts/`，`downloads` 为已存在的专用本机目录。用真实的测试编号和私有配置路径替换示例值。取回时无需原上传文件或收件箱的写权限。
+
+Use a 32-character upload ID on the [read-only export](SFTP-EXPORTS.md). Here `view:` exposes only `files/` and `receipts/`. Choose an existing private local directory and substitute the test ID and private config path. The original source and inbox access are unnecessary.
+
+```bash
+python3 scripts/drive_download.py view: 0123456789abcdef0123456789abcdef ./downloads --config ./reader.conf
+```
+
+- 先用 [rclone lsjson --stat](https://rclone.org/commands/rclone_lsjson/) 检查单个回执及文件，按回执中的实际名称取回。校验前文件留在私有暂存目录。成功只输出本机路径。家庭端缺件、回执无效或散列不符时保留已有本机文件。
+- Check the individual receipt and file with [rclone lsjson --stat](https://rclone.org/commands/rclone_lsjson/), then use the actual published name from the receipt. [rclone copyto](https://rclone.org/commands/rclone_copyto/) writes to fresh private staging. Only a verified local path is printed. Missing objects, invalid receipts and digest mismatches leave existing local files intact.
+- 同名同内容复用已有副本。同名异内容默认加编号，重试不会继续增加副本。仅显式添加 `--replace` 才允许校验后替换本机同名文件。下载和本机清理不会删除家庭端原件。请在同步目录之外使用。
+- Identical content reuses a matching local copy. Distinct content gets a numbered name and retries reuse it. Add `--replace` only to replace the canonical local file after verification. Use a directory outside any sync job so that local cleanup stays local.
+- 沿用[本机提交程序](DRIVE-M1.md)的专用目录、锁、硬链接和原子更名要求，预留两个完整副本的临时空间。默认 300 秒限制远端操作，另计本机校验与提交。进程被强制终止可能留下 `.drive-commit-*` 暂存项。只信任已核对主机密钥的家庭端及其回执，散列不能独立证明来源。
+- The [local publisher](DRIVE-M1.md) requires a trusted directory, locking, hard links and atomic rename. Budget two temporary copies. The default 300 seconds covers remote operations. Allow separate time for local verification and publication. A forced stop can leave private `.drive-commit-*` entries. Trust the pinned home server and its receipts. A hash alone cannot authenticate the origin.
+- Linux 回环用例覆盖 OpenSSH 中文重名文件、只读配置、相同大小与时间戳的冲突、损坏原件和重试。手机 SAF 和真实网络仍须分开验证。
+- Linux loopback scenarios exercise a numbered UTF-8 name on OpenSSH, a read-only profile, equal-size and equal-time conflicts, damaged content and retries. Android SAF and real networks still require separate checks.
