@@ -19,7 +19,7 @@ import tempfile
 import time
 
 from drive_commit import publish
-from drive_names import copy_number
+from drive_names import copy_number, validate_upload_name
 
 
 @contextmanager
@@ -35,13 +35,7 @@ def validate_record(record):
     if not isinstance(record, dict) or set(record) != {"name", "sha256"}:
         raise ValueError("record must contain exactly name and sha256")
     name = record["name"]
-    if (not isinstance(name, str) or not name or name in (".", "..") or
-            "/" in name or "\\" in name or name.startswith(".drive-commit-") or
-            any(ord(char) < 32 or ord(char) == 127 for char in name)):
-        raise ValueError("invalid destination filename")
-    # Let platform encoding and path length errors surface before copying a payload.
-    if len(os.fsencode(name)) > 255:
-        raise ValueError("destination filename too long")
+    validate_upload_name(name)
     digest = record["sha256"]
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
         raise ValueError("invalid SHA-256")

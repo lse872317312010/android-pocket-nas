@@ -21,6 +21,12 @@ Configure existing components first and write small adapters for reproducible ga
 
 Input and published SHA-256 values match. Identical-content retries return the same target and distinct collisions preserve the original. Success requires home-side confirmation. Interruptions, repeats and client timeouts must preserve the original. Record missing receipts as unconfirmed and reconcile against home state.
 
+### 文件名检查 / Filename checks
+
+新上传的文件名须能用 UTF-8 表示，最多 255 字节。请避开 `.drive-commit-` 保留前缀、路径分隔符和 ASCII 控制字符。客户端在读取文件内容和传输前检查，家庭端在发布前再检查一次。无效请求只生成拒绝回执。查询旧编号仍可读取已有回执。
+
+New uploads require a UTF-8 filename of at most 255 bytes. Avoid the reserved `.drive-commit-` prefix, path separators and ASCII control characters. The client checks before hashing or transferring the file. The home worker checks again before publication so it can record a rejection without publishing an unreceipted file. Existing receipt lookups remain available.
+
 ## 真机阻塞和证据 / Device dependencies and evidence
 
 查看[首次真机清单](../checklists/DRIVE-M2-DEVICE.md)。需要能运行提交进程的家庭端、SFTP 服务与提交进程共同可访问的目录、以及该目录对锁/硬链接/fsync/重命名的支持。仅能通过 URI 访问的存储需要原生接口适配或改用通过探针的目录。原生文件管理器或 SAF 的兼容性、后台与机型性能分别以实测为准。使用用户数据之前先在专用目录验证。

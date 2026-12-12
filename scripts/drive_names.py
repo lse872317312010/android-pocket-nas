@@ -5,6 +5,22 @@ import os
 import re
 
 
+def validate_upload_name(name):
+    """A published basename must also round-trip through a UTF-8 receipt."""
+    if (not isinstance(name, str) or not name or name in (".", "..") or
+            "/" in name or "\\" in name or name.startswith(".drive-commit-") or
+            any(ord(char) < 32 or ord(char) == 127 for char in name)):
+        raise ValueError("invalid destination filename")
+    # POSIX fsencode may accept surrogate escapes for undecodable filenames.
+    # Publishing those bytes would leave the worker unable to write its receipt.
+    try:
+        encoded = name.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("destination filename must be valid UTF-8") from None
+    if len(encoded) > 255 or len(os.fsencode(name)) > 255:
+        raise ValueError("destination filename too long")
+
+
 def numbered_name(requested, number):
     marker = f" ({number})"
     suffix = requested.suffix
