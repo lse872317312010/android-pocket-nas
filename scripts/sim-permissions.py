@@ -105,6 +105,29 @@ def check_downloads(temp, config, root, receipt, source):
     assert "invalid destination filename" in fetch(bad_id, success=False).stderr
     bad_receipt.write_bytes(b"x" * 8193)
     assert "Oversized receipt" in fetch(bad_id, success=False).stderr
+    def lookup(attempt):
+        return subprocess.run([sys.executable, SCRIPTS / "drive_upload.py", source, "view:",
+                               "--check-attempt", attempt, "--config", read_config, "--timeout", "25"],
+                              capture_output=True, text=True, timeout=35)
+
+    valid = lookup(receipt.stem)
+    assert valid.returncode == 0 and valid.stdout.strip() == source.name
+    # The trailing name and digest are correct in every example. Neither
+    # client may treat this as a valid, unambiguous success record.
+    good = receipt.read_bytes()
+    for raw in (b'{"name":"other.bin",' + good[1:],
+                b'{"extra":true,' + good[1:],
+                good.decode("utf-8").encode("utf-16")):
+        bad_receipt.write_bytes(raw)
+        checked = lookup(bad_id)
+        assert checked.returncode == 1 and not checked.stdout, "ambiguous receipt confirmed an upload"
+        assert "Traceback" not in checked.stderr
+        rejected = fetch(bad_id, "--replace", success=False)
+        assert "Traceback" not in rejected.stderr
+        assert bad_receipt.read_bytes() == raw
+        assert target.read_bytes() == old and numbered.read_bytes() == expected
+    assert receipt.read_bytes() == good
+    print("PASS: both read-only clients rejected duplicate keys, extra keys and UTF-16")
     bad_receipt.unlink()
     assert "attempt ID" in fetch("../escape", success=False).stderr
     assert target.read_bytes() == old and numbered.read_bytes() == expected
