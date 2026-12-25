@@ -1,7 +1,35 @@
 name: Two-phone software simulation
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths:
+      - 'simulation/**'
+      - 'scripts/**'
+      - '!scripts/check-sftp.sh'
+      - 'profiles/**'
+      - 'tests/**'
+      - '!**/*.md'
+      - '!**/LICENSE'
+      - '!**/LICENSE.*'
+      - '.github/workflows/simulation.yml'
+  pull_request:
+    paths:
+      - 'simulation/**'
+      - 'scripts/**'
+      - '!scripts/check-sftp.sh'
+      - 'profiles/**'
+      - 'tests/**'
+      - '!**/*.md'
+      - '!**/LICENSE'
+      - '!**/LICENSE.*'
+      - '.github/workflows/simulation.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+concurrency:
+  group: ci-simulation-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 jobs:
   integration:
     runs-on: ubuntu-24.04

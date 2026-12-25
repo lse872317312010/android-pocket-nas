@@ -1,7 +1,21 @@
 name: SFTP round trip
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths:
+      - 'scripts/check-sftp.sh'
+      - '.github/workflows/sftp.yml'
+  pull_request:
+    paths:
+      - 'scripts/check-sftp.sh'
+      - '.github/workflows/sftp.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+concurrency:
+  group: ci-sftp-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 jobs:
   protocol:
     runs-on: ubuntu-24.04
